@@ -11,6 +11,7 @@ tower-http = { version = "0.6.2", features = ["trace"] }
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.19", features = ["env-filter", "fmt"] }
 utoipa = { version = "5.3.1", features = ["axum_extras"] }
-utoipa-swagger-ui = { version = "9.0.0", features = ["axum"] }
+utoipa-swagger-ui = { version = "9.0.0", default-features = false, features = ["axum", "vendored"] }
 uuid = { version = "1.15.1", features = ["v4", "serde"] }
 chrono = { version = "0.4.40", features = ["serde", "clock"] }
+sha2 = "0.10.9"

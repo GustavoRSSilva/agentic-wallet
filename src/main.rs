@@ -8,6 +8,7 @@ use axum::{
 };
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tokio::net::TcpListener;
 use tokio::sync::RwLock;
 use tower_http::trace::TraceLayer;
@@ -38,6 +39,8 @@ struct CreateWalletRequest {
 struct Wallet {
     id: String,
     name: String,
+    #[schema(example = "0x3ab24de29de79f96f1cfab8b0972f7a1f5711138")]
+    address: String,
     status: WalletStatus,
     #[schema(example = "2026-02-19T18:20:00Z")]
     created_at: String,
@@ -136,28 +139,42 @@ async fn health() -> Json<HealthResponse> {
     request_body = CreateWalletRequest,
     responses(
         (status = 201, description = "Wallet created", body = Wallet),
-        (status = 400, description = "Invalid input", body = ErrorBody)
+        (status = 400, description = "Invalid input", body = ErrorBody),
+        (status = 409, description = "Wallet name already exists", body = ErrorBody)
     )
 )]
 async fn create_wallet(
     State(state): State<AppState>,
     Json(payload): Json<CreateWalletRequest>,
 ) -> Result<(StatusCode, Json<Wallet>), (StatusCode, Json<ErrorBody>)> {
-    if payload.name.trim().is_empty() {
+    let normalized_name = normalize_wallet_name(&payload.name);
+    if normalized_name.is_empty() {
         return Err(bad_request(
             "VALIDATION_ERROR",
             "Wallet name cannot be empty",
         ));
     }
 
+    let mut wallets = state.wallets.write().await;
+    if wallets
+        .values()
+        .any(|wallet| normalize_wallet_name(&wallet.name) == normalized_name)
+    {
+        return Err(conflict(
+            "CONFLICT",
+            "Wallet name already exists. Names must be unique.",
+        ));
+    }
+
+    let address = derive_wallet_address(&normalized_name);
     let wallet = Wallet {
         id: format!("wal_{}", Uuid::new_v4().simple()),
-        name: payload.name,
+        name: normalized_name,
+        address,
         status: WalletStatus::Active,
         created_at: Utc::now().to_rfc3339(),
     };
 
-    let mut wallets = state.wallets.write().await;
     wallets.insert(wallet.id.clone(), wallet.clone());
 
     Ok((StatusCode::CREATED, Json(wallet)))
@@ -275,4 +292,33 @@ fn not_found(code: &str, message: &str) -> (StatusCode, Json<ErrorBody>) {
             },
         }),
     )
+}
+
+fn conflict(code: &str, message: &str) -> (StatusCode, Json<ErrorBody>) {
+    (
+        StatusCode::CONFLICT,
+        Json(ErrorBody {
+            error: ApiError {
+                code: code.to_string(),
+                message: message.to_string(),
+                request_id: format!("req_{}", Uuid::new_v4().simple()),
+            },
+        }),
+    )
+}
+
+fn normalize_wallet_name(name: &str) -> String {
+    name.trim().to_string()
+}
+
+fn derive_wallet_address(wallet_name: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(wallet_name.as_bytes());
+    let digest = hasher.finalize();
+
+    let mut hex = String::with_capacity(40);
+    for byte in digest.iter().take(20) {
+        hex.push_str(&format!("{byte:02x}"));
+    }
+    format!("0x{hex}")
 }
